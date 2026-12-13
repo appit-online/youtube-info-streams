@@ -9,6 +9,7 @@ Fetch meta information about YouTube videos including stream urls
 
   * [Installing the library](#installing-the-library)
   * [Using the library](#using-the-library)
+* [Which stream should I use?](#which-stream-should-i-use)
 * [License](#license)
 
 ## Quickstart
@@ -147,6 +148,51 @@ console.log(video);
 Our client libraries follow the [Node.js release schedule](https://nodejs.org/en/about/releases/).
 Libraries are compatible with all current _active_ and _maintenance_ versions of
 Node.js.
+
+## Which stream should I use?
+
+`info()` returns a few ready made picks, so you do not need to guess with `formats[0]`:
+
+| Field | What it is | Use it for |
+|---|---|---|
+| `info.audio` | best audio only format (m4a/aac), plays everywhere | music streaming, music download (save as `.m4a`) |
+| `info.hls` | HLS manifest: one url with picture and sound, adaptive quality | video streaming (iOS plays it natively, Android needs a HLS capable player) |
+| `info.video` | best video only mp4 (avc1), 720p by default (see below), **no sound** | video download: merge it with `info.audio` |
+| `info.formats` | all formats, sorted: audio+video, audio only (mp4 first), other audio, video only | everything else |
+
+```javascript
+const info = await yt.info('y5kIrbG2gRc');
+
+info.audio.url; // music
+info.hls;       // video stream
+info.video.url; // video download, needs to be merged with info.audio.url
+```
+
+**Video quality of `info.video`:** 720p by default (30 fps is preferred over 60 fps, 60 fps files are about twice as big). Change it with the `maxVideoHeight` option, or pick another quality afterwards without a new request:
+
+```javascript
+const info = await yt.info('y5kIrbG2gRc', { maxVideoHeight: 1080 });
+
+const smaller = yt.pickVideo(info.formats, 480); // video only mp4
+```
+
+If nothing is as small as `maxVideoHeight`, the smallest available quality is returned instead. `info.video` is only `null` if the video has no mp4/avc1 video format at all.
+
+Rough size of a download (video + audio), measured with real videos:
+
+| Quality | 30 fps | 60 fps |
+|---|---|---|
+| 360p | ~3 MB/min | ~3 MB/min |
+| 480p | ~5 MB/min | ~5 MB/min |
+| 720p | ~8 MB/min | ~16 MB/min |
+| 1080p | ~24 MB/min | ~28 MB/min |
+
+Notes:
+
+* Streams come from YouTube's VisionOS client, because that client needs no PO token and its urls can be opened without a `Range` header (also in a browser).
+  The older iOS/Android clients are only used as fallback, their urls get cut off after about a minute.
+* YouTube serves picture and sound as separate tracks. There is no format with both, except `info.hls`.
+* Urls are bound to your IP and expire after a few hours, fetch them right before you use them.
 
 ## License
 

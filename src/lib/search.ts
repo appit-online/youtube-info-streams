@@ -1,7 +1,7 @@
 import got from 'got';
 import {YTubeService} from './tube.service';
 
-export async function searchVideo(youtubeId: string) {
+export async function searchVideo(youtubeId: string, options?: { maxVideoHeight?: number }) {
   const tubeService = new YTubeService();
 
   const params = `?hl=en&bpctr=${Math.ceil(Date.now() / 1000)}&has_verified=1`;
@@ -50,6 +50,6 @@ export async function searchVideo(youtubeId: string) {
   }
 
   // fetch formats and more
-  const infoResponse = await tubeService.gotConfig(youtubeId, null, info, tubeService);
+  const infoResponse = await tubeService.gotConfig(youtubeId, null, info, tubeService, options);
   return infoResponse
 }

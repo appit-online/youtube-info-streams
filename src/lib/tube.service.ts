@@ -13,6 +13,14 @@ const ANDROID_CLIENT_VERSION = '20.26.35',
     ANDROID_OS_VERSION = '16',
     ANDROID_SDK_VERSION = '36';
 
+// VisionOS client: needs no PO token / player script, URLs are playable in a browser (no Range header needed)
+// tslint:disable-next-line:one-variable-per-declaration
+const VISIONOS_CLIENT_NAME = 'VISIONOS',
+    VISIONOS_CLIENT_NAME_ID = '101',
+    VISIONOS_CLIENT_VERSION = '1.02',
+    VISIONOS_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
+    YOUTUBE_ORIGIN = 'https://www.youtube.com';
+
 /**
  * Escape sequences for cutAfterJS
  * @param {string} start the character string the escape sequence
@@ -141,23 +149,87 @@ export class YTubeService {
   };
 
   async gotConfig(id: any, additional: any, info: any, tubeService: any) {
-    const funcs = [];
-    const [iosPlayerResponse, androidPlayerResponse] = await Promise.all([
-      tubeService.fetchIosJsonPlayer(id, tubeService),
-      tubeService.fetchAndroidJsonPlayer(id, tubeService),
-    ]);
-
-    info.formats = this.parseFormats(androidPlayerResponse).concat(this.parseFormats(iosPlayerResponse));
-
-    if (info.formats.length) {
-      funcs.push(info.formats);
+    // primary: VisionOS client (full-length, browser playable urls)
+    let formats: any[] = [];
+    try {
+      const visitorData = (info && info.player_response && info.player_response.responseContext &&
+          info.player_response.responseContext.visitorData) || await tubeService.fetchVisitorData();
+      const visionOsPlayerResponse = await tubeService.fetchVisionOsJsonPlayer(id, visitorData, tubeService);
+      formats = this.parseFormats(visionOsPlayerResponse).filter((f: any) => f.url);
+    } catch (e) {
+      formats = [];
     }
 
-    const results = await Promise.all(funcs);
-    info.formats = Object.values(Object.assign({}, ...results));
+    // fallback: iOS/Android clients (urls get cut off after ~1 minute and need a Range header)
+    if (!formats.length) {
+      const [iosPlayerResponse, androidPlayerResponse] = await Promise.all([
+        tubeService.fetchIosJsonPlayer(id, tubeService),
+        tubeService.fetchAndroidJsonPlayer(id, tubeService),
+      ]);
+      formats = this.parseFormats(androidPlayerResponse).concat(this.parseFormats(iosPlayerResponse));
+    }
+
+    // dedupe by itag, first one wins
+    const byItag: { [itag: string]: any } = {};
+    formats.forEach((f: any) => {
+      if (!(f.itag in byItag)) byItag[f.itag] = f;
+    });
+    info.formats = Object.values(byItag);
 
     return info;
   }
+
+  async fetchVisitorData() {
+    const response = await got.get(`${YOUTUBE_ORIGIN}/sw.js_data`, {headers: {
+        'User-Agent': VISIONOS_USER_AGENT,
+      }});
+    const parsed = JSON.parse(response.body.replace(/^\)\]\}'\s*/, ''));
+    const visitorData = parsed && parsed[0] && parsed[0][2] && parsed[0][2][0] && parsed[0][2][0][0] && parsed[0][2][0][0][13];
+    if (!visitorData) throw Error('Could not get visitorData');
+    return visitorData;
+  }
+
+  async fetchVisionOsJsonPlayer(videoId: any, visitorData: any, tubeService: any) {
+    const payload = {
+      videoId,
+      contentCheckOk: true,
+      racyCheckOk: true,
+      context: {
+        client: {
+          clientName: VISIONOS_CLIENT_NAME,
+          clientVersion: VISIONOS_CLIENT_VERSION,
+          deviceMake: 'Apple',
+          deviceModel: 'RealityDevice17,1',
+          osName: 'visionOS',
+          osVersion: '26.5.23O471',
+          userAgent: VISIONOS_USER_AGENT,
+          hl: 'en',
+          gl: 'US',
+          utcOffsetMinutes: -240,
+          visitorData,
+        },
+      },
+    };
+
+    const response = await got.post(`${YOUTUBE_ORIGIN}/youtubei/v1/player?prettyPrint=false`, {headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': VISIONOS_USER_AGENT,
+        'X-YouTube-Client-Name': VISIONOS_CLIENT_NAME_ID,
+        'X-YouTube-Client-Version': VISIONOS_CLIENT_VERSION,
+        'Origin': YOUTUBE_ORIGIN,
+        'X-Goog-Visitor-Id': visitorData,
+      }, body: JSON.stringify(payload)});
+    const body = response.body;
+
+    const playErr = tubeService.playError(body);
+    if (playErr) throw playErr;
+
+    try {
+      return JSON.parse(body);
+    } catch (e) {
+      return {};
+    }
+  };
 
   generateClientPlaybackNonce(length: any){
     const CPN_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';

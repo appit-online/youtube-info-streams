@@ -152,8 +152,14 @@ export class YTubeService {
     // primary: VisionOS client (full-length, browser playable urls)
     let formats: any[] = [];
     try {
-      const visitorData = (info && info.player_response && info.player_response.responseContext &&
-          info.player_response.responseContext.visitorData) || await tubeService.fetchVisitorData();
+      // sw.js_data gives reliably working visitor data; the watch page one is only a fallback
+      let visitorData: any;
+      try {
+        visitorData = await tubeService.fetchVisitorData();
+      } catch (e) {
+        visitorData = info && info.player_response && info.player_response.responseContext &&
+            info.player_response.responseContext.visitorData;
+      }
       const visionOsPlayerResponse = await tubeService.fetchVisionOsJsonPlayer(id, visitorData, tubeService);
       formats = this.parseFormats(visionOsPlayerResponse).filter((f: any) => f.url);
     } catch (e) {
